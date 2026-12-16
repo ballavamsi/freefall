@@ -84,9 +84,16 @@ fn post(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<(), String> {
 fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static str, String> {
     let msgs = background::messages(events)?;
     let mut focus: Option<HWND> = None;
+    let mut shown: Option<(f64, f64)> = None;
     for m in msgs {
         match m {
             Msg::Mouse { msg, x, y, wparam } => {
+                // Show the agent's own pointer getting there first; the real one stays put.
+                let press = matches!(msg, 0x0201 | 0x0204 | 0x0207);
+                if press || shown != Some((x, y)) {
+                    std::thread::sleep(super::overlay::agent_point(x, y, press));
+                    shown = Some((x, y));
+                }
                 let screen = POINT {
                     x: x.floor() as i32,
                     y: y.floor() as i32,
@@ -184,6 +191,59 @@ fn send(records: &[Record]) -> usize {
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) as usize }
 }
 
+/// `send`, but the pointer travels to each absolute move instead of jumping
+/// there, so the person watching can follow what the agent does.
+/// FREEFALL_CURSOR=off sends the records as they are.
+fn send_visibly(records: &[Record], screen: keys::VirtualScreen) -> usize {
+    if std::env::var("FREEFALL_CURSOR").is_ok_and(|v| v == "off") {
+        return send(records);
+    }
+    let mut sent = 0;
+    for r in records {
+        if let Record::Mouse { dx, dy, flags, .. } = *r {
+            super::overlay::agent_active(flags & 0x002A != 0);
+            if flags & 0x8001 == 0x8001 {
+                glide(dx, dy, flags & 0xC001, screen);
+            }
+        }
+        if send(std::slice::from_ref(r)) < 1 {
+            break;
+        }
+        sent += 1;
+    }
+    sent
+}
+
+fn glide(dx: i32, dy: i32, flags: u32, screen: keys::VirtualScreen) {
+    let mut p = POINT::default();
+    // SAFETY: a plain read into a valid out pointer.
+    if unsafe { GetCursorPos(&mut p) }.is_err() {
+        return;
+    }
+    let norm = |v: i32, origin: i32, size: i32| (v - origin) as f64 * 65535.0 / (size - 1).max(1) as f64;
+    let (x0, y0) = (norm(p.x, screen[0], screen[2]), norm(p.y, screen[1], screen[3]));
+    let dist = ((dx as f64 - x0).powi(2) + (dy as f64 - y0).powi(2)).sqrt();
+    if dist < 300.0 {
+        return;
+    }
+    let steps = (dist / 700.0).clamp(10.0, 38.0) as i32;
+    for k in 1..steps {
+        let t = k as f64 / steps as f64;
+        let t = t * t * (3.0 - 2.0 * t);
+        let step = Record::Mouse {
+            dx: (x0 + (dx as f64 - x0) * t) as i32,
+            dy: (y0 + (dy as f64 - y0) * t) as i32,
+            data: 0,
+            flags,
+        };
+        if send(&[step]) < 1 {
+            return;
+        }
+        super::overlay::agent_active(false);
+        std::thread::sleep(Duration::from_millis(14));
+    }
+}
+
 /// The virtual screen and the foreground thread's keyboard layout.
 fn screen_and_layout() -> (keys::VirtualScreen, HKL) {
     // SAFETY: system metrics and the foreground thread's layout are plain reads.
@@ -248,7 +308,7 @@ impl WinInput {
             screen,
             &layout_fn(layout),
             &mut self.held,
-            &mut send,
+            &mut |records: &[Record]| send_visibly(records, screen),
             &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
         )?;
         Ok("hid-events")
@@ -266,6 +326,21 @@ impl Input for WinInput {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String> {
+        let has = |f: fn(&PlannedEvent) -> bool| events.iter().any(f);
+        super::overlay::agent_doing(if has(|e| matches!(e, PlannedEvent::Unicode { .. })) {
+            "Typing"
+        } else if has(|e| matches!(e, PlannedEvent::Scroll { .. })) {
+            "Scrolling"
+        } else if has(|e| matches!(e, PlannedEvent::MouseDown { .. })) {
+            "Clicking"
+        } else if has(|e| matches!(e, PlannedEvent::MouseMove { .. })) {
+            "Moving"
+        } else {
+            "Pressing keys"
+        });
+        if mode == Mode::Drive {
+            super::overlay::agent_active(false);
+        }
         match mode {
             Mode::Background => background(events, target.ok_or("no_target_app")?),
             Mode::Drive => self.drive(events, target),

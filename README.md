@@ -20,6 +20,35 @@
 
 Freefall is a voice and screen agent for macOS that works with any model: OpenAI, Anthropic, Google Gemini, OpenRouter or a model running on your own machine. It streams your screen and your voice, starts acting while you are still talking, and hands quick judgments to a fast decision model so the big model only plans.
 
+## What this fork adds
+
+This is a fork of [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall), focused on running Freefall on Windows 11.
+
+- **Use a subscription instead of an API key**: `--provider claude-code:<model>` runs on the Claude Code CLI, and `--provider codex:` works on Windows with the Codex CLI.
+- **Drawing on screen (Windows)**: hand-drawn circles, arrows, boxes, highlights and "Click here" labels.
+- **Agent cursor**: a coral pointer that glides to its target and says what it is doing.
+- **"Freefall is active" indicator**: `freefall-windows --indicator`, shown while the brain is running.
+- **Fast repeated clicks**: `click X Y x50`, up to `x100`, at about 300 clicks a minute (measured 301 on one Windows 11 PC).
+- **Drive mode from the command line**: `--mode drive --drive-consent --private <process>`. It moves your real mouse; press Esc twice to stop.
+
+### Quick start on Windows
+
+```powershell
+uv venv; uv pip install -e .
+cargo build --release --locked -p freefall-windows --manifest-path clients/Cargo.toml
+.venv\Scripts\freefall.exe serve --provider claude-code:claude-haiku-5-5 --decider local --port 8765
+# in a second terminal
+clients\target\release\freefall-windows.exe --brain ws://127.0.0.1:8765/v1/session --mode guide --seconds 60 --text "Show me where the Start button is"
+```
+
+This is experimental and tested on one machine. `clients/windows/voice/` is an unfinished push-to-talk experiment.
+
+### Credits and notices
+
+- Freefall was created by [Walid Boulanouar and contributors](https://github.com/walidboulanouar/freefall) and is MIT licensed. This fork keeps that license and copyright notice.
+- This is an independent project, not affiliated with or endorsed by OpenAI or Anthropic. Product names are trademarks of their owners.
+- The subscription providers call the official Claude Code and Codex CLIs under your own login. You are responsible for checking that your use is allowed by the terms of your plan.
+
 ## Install
 
 macOS 14 or later. Linux and Windows builds are planned ([help wanted](https://github.com/walidboulanouar/freefall/issues/63)).

@@ -15,11 +15,11 @@
 //! `type hello` arrive like that and must mean here what the brain checked.
 //! Element lines always arrive in the form above.
 //!
-//! TODO(draw): drawing on screen (box, circle, arrow, step, label, card, pen,
-//! marker, erase, clear, answer; `x-draw` in protocol/freefall-protocol.v1.json
-//! and docs/draw.md) is not implemented on Windows and Linux yet. These clients
-//! do not send the `draw` capability, so the brain sends them only `point` and
-//! the v1 ink lines; an overlay per display, the checks and `draw.event` come later.
+//! Drawing: `circle X Y R`, `arrow X1 Y1 X2 Y2`, `highlight X Y W H` (also
+//! `box`), `point X Y [\"label\"]` and `clear` become [`Line::Draw`], each with an
+//! optional quoted label, and go to the client's overlay. The richer `x-draw`
+//! lines (step, card, pen, answer, ...) are not implemented here: these clients
+//! do not send the `draw` capability, so the brain sends only these v1 lines.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
@@ -86,12 +86,54 @@ pub enum Line {
     Open {
         target: String,
     },
+    /// Ink on the overlay: never posts input, in every mode.
+    Draw(Draw),
     /// say, done, note, task, inspect, point: nothing is posted.
     NoInput {
         verb: String,
     },
 }
 
+/// A drawing, in frame pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Draw {
+    Circle {
+        x: i64,
+        y: i64,
+        r: i64,
+        label: Option<String>,
+    },
+    Arrow {
+        x1: i64,
+        y1: i64,
+        x2: i64,
+        y2: i64,
+        label: Option<String>,
+    },
+    /// `marker`: a highlighter scribble (`highlight`), not an outline (`box`).
+    Box {
+        x: i64,
+        y: i64,
+        w: i64,
+        h: i64,
+        marker: bool,
+        label: Option<String>,
+    },
+    Point {
+        x: i64,
+        y: i64,
+        label: Option<String>,
+    },
+    /// Written text with no shape: `label X Y "text"` (or `text`).
+    Text {
+        x: i64,
+        y: i64,
+        text: String,
+    },
+    Clear,
+}
+
+pub const MAX_LABEL_CHARS: usize = 120;
 pub const MAX_TYPE_CHARS: usize = 2_000;
 pub const MAX_WAIT_MS: u64 = 10_000;
 pub const MAX_OPEN_CHARS: usize = 200;
@@ -114,7 +156,7 @@ impl Line {
         }
     }
     pub fn posts_input(&self) -> bool {
-        !matches!(self, Line::NoInput { .. } | Line::Wait { .. })
+        !matches!(self, Line::NoInput { .. } | Line::Wait { .. } | Line::Draw(_))
     }
 }
 
@@ -274,10 +316,10 @@ pub fn parse(line: &str) -> Result<Line, String> {
                     "left" => button = Button::Left,
                     "right" => button = Button::Right,
                     "middle" => button = Button::Middle,
-                    "x1" => count = 1,
-                    "x2" => count = 2,
-                    "x3" => count = 3,
-                    _ => return Err(format!("unknown click option {t}")),
+                    o => match o.strip_prefix('x').and_then(|n| n.parse().ok()) {
+                        Some(n @ 1..=100) => count = n,
+                        _ => return Err(format!("unknown click option {t}")),
+                    },
                 }
             }
             Line::Click { x, y, button, count }
@@ -335,10 +377,82 @@ pub fn parse(line: &str) -> Result<Line, String> {
             }
             Line::Open { target }
         }
+        "circle" => {
+            let (x, y, r) = (int(toks.next())?, int(toks.next())?, int(toks.next())?);
+            if !(1..=4000).contains(&r) {
+                return Err("circle radius out of range".into());
+            }
+            Line::Draw(Draw::Circle {
+                x,
+                y,
+                r,
+                label: label(rest, 3)?,
+            })
+        }
+        "arrow" => Line::Draw(Draw::Arrow {
+            x1: int(toks.next())?,
+            y1: int(toks.next())?,
+            x2: int(toks.next())?,
+            y2: int(toks.next())?,
+            label: label(rest, 4)?,
+        }),
+        "highlight" | "box" => {
+            let (x, y, w, h) = (
+                int(toks.next())?,
+                int(toks.next())?,
+                int(toks.next())?,
+                int(toks.next())?,
+            );
+            if !(1..=8000).contains(&w) || !(1..=8000).contains(&h) {
+                return Err("box size out of range".into());
+            }
+            Line::Draw(Draw::Box {
+                x,
+                y,
+                w,
+                h,
+                marker: verb == "highlight",
+                label: label(rest, 4)?,
+            })
+        }
+        "clear" if rest.is_empty() => Line::Draw(Draw::Clear),
+        "label" | "text" if int(tokens(rest).next()).is_ok() => Line::Draw(Draw::Text {
+            x: int(toks.next())?,
+            y: int(toks.next())?,
+            text: label(rest, 2)?.ok_or("label needs quoted text")?,
+        }),
+        // `point X Y ["label"]` draws; `point "text"` (pointer lane) and `point #N` post nothing.
+        "point" if int(toks.next()).is_ok() => {
+            let mut t = tokens(rest);
+            Line::Draw(Draw::Point {
+                x: int(t.next())?,
+                y: int(t.next())?,
+                label: label(rest, 2)?,
+            })
+        }
         "inspect" | "say" | "done" | "note" | "task" | "point" => Line::NoInput { verb: verb.into() },
         "" => return Err("empty line".into()),
         other => return Err(format!("unknown verb {other}")),
     })
+}
+
+/// The optional quoted label after `skip` numbers: 1 to 120 printable characters.
+fn label(rest: &str, skip: usize) -> Result<Option<String>, String> {
+    let mut tail = rest;
+    for _ in 0..skip {
+        tail = tail.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
+        let end = tail.find(|c: char| c.is_whitespace() || c == ',').unwrap_or(tail.len());
+        tail = &tail[end..];
+    }
+    let tail = tail.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
+    if tail.is_empty() {
+        return Ok(None);
+    }
+    let text = unquote(tail)?;
+    if text.chars().any(char::is_control) || text.chars().count() > MAX_LABEL_CHARS {
+        return Err(format!("label must be 1 to {MAX_LABEL_CHARS} printable characters"));
+    }
+    Ok(if text.trim().is_empty() { None } else { Some(text) })
 }
 
 /// `press #N`, `click #N`, `type #N "text"`, `focus #N`.
@@ -483,7 +597,7 @@ mod tests {
             "click",
             "click 1",
             "click 1 2 sideways",
-            "click 1 2 x9",
+            "click 1 2 x101",
             "click 1e3 2",
             "click1 2",
             r#"type "cut off"#,
@@ -506,6 +620,96 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad}");
         }
         let long = format!("type \"{}\"", "a".repeat(MAX_TYPE_CHARS + 1));
+        assert!(parse(&long).is_err());
+    }
+
+    #[test]
+    fn draw_lines_parse_with_optional_labels() {
+        assert_eq!(
+            parse("circle 100 200 30").unwrap(),
+            Line::Draw(Draw::Circle {
+                x: 100,
+                y: 200,
+                r: 30,
+                label: None
+            })
+        );
+        assert_eq!(
+            parse(r#"arrow 1 2 30 40 "click here""#).unwrap(),
+            Line::Draw(Draw::Arrow {
+                x1: 1,
+                y1: 2,
+                x2: 30,
+                y2: 40,
+                label: Some("click here".into())
+            })
+        );
+        assert_eq!(
+            parse("highlight 10 20 300 40").unwrap(),
+            Line::Draw(Draw::Box {
+                x: 10,
+                y: 20,
+                w: 300,
+                h: 40,
+                marker: true,
+                label: None
+            })
+        );
+        assert_eq!(
+            parse(r#"box 10, 20, 30, 40 "Name""#).unwrap(),
+            Line::Draw(Draw::Box {
+                x: 10,
+                y: 20,
+                w: 30,
+                h: 40,
+                marker: false,
+                label: Some("Name".into())
+            })
+        );
+        assert_eq!(
+            parse(r#"point 5 6 "Apply""#).unwrap(),
+            Line::Draw(Draw::Point {
+                x: 5,
+                y: 6,
+                label: Some("Apply".into())
+            })
+        );
+        assert_eq!(parse("clear").unwrap(), Line::Draw(Draw::Clear));
+        assert!(!parse("clear").unwrap().posts_input());
+    }
+
+    #[test]
+    fn label_writes_text_at_a_point() {
+        assert_eq!(
+            parse(r#"label 995 1015 "Click here""#).unwrap(),
+            Line::Draw(Draw::Text {
+                x: 995,
+                y: 1015,
+                text: "Click here".into()
+            })
+        );
+        assert!(parse("label 5 6").is_err());
+        assert!(parse(r#"label 5 6 """#).is_err());
+    }
+
+    #[test]
+    fn point_text_and_elements_stay_noops_and_bad_draws_fail() {
+        assert_eq!(
+            parse(r#"point "Click the Apply button""#).unwrap(),
+            Line::NoInput { verb: "point".into() }
+        );
+        assert_eq!(parse("point #3").unwrap(), Line::NoInput { verb: "point".into() });
+        for bad in [
+            "circle 1 2",
+            "circle 1 2 0",
+            "arrow 1 2 3",
+            "highlight 1 2 0 5",
+            "clear now",
+            "circle 1 2 3 \"a\nb\"",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        let long = format!("circle 1 2 3 \"{}\"", "a".repeat(MAX_LABEL_CHARS + 1));
         assert!(parse(&long).is_err());
     }
 }

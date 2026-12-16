@@ -67,6 +67,10 @@ const NAMED: &[(&str, u16)] = &[
     ("volumeup", 0xAF),
 ];
 
+/// Common spoken names for punctuation used in shortcuts. These still go
+/// through the active keyboard layout, just like the literal punctuation.
+const PUNCTUATION: &[(&str, char)] = &[("plus", '+'), ("minus", '-'), ("equals", '=')];
+
 const EXTENDED: &[&str] = &[
     "pageup",
     "pagedown",
@@ -100,6 +104,9 @@ pub fn virtual_key(key: &str) -> Result<Vk, String> {
     let k = key.to_ascii_lowercase();
     if let Some((_, vk)) = NAMED.iter().find(|(n, _)| *n == k) {
         return Ok(Vk::Code(*vk));
+    }
+    if let Some((_, c)) = PUNCTUATION.iter().find(|(n, _)| *n == k) {
+        return Ok(Vk::NeedsLayout(*c));
     }
     if let Some(n) = k.strip_prefix('f').and_then(|n| n.parse::<u16>().ok())
         && (1..=12).contains(&n)
@@ -448,6 +455,7 @@ mod tests {
         assert_eq!(virtual_key("a").unwrap(), Vk::Code(0x41));
         assert_eq!(virtual_key("7").unwrap(), Vk::Code(0x37));
         assert_eq!(virtual_key("F12").unwrap(), Vk::Code(0x7B));
+        assert_eq!(virtual_key("plus").unwrap(), Vk::NeedsLayout('+'));
         assert_eq!(virtual_key(";").unwrap(), Vk::NeedsLayout(';'));
         assert!(virtual_key("f13").is_err());
         assert!(virtual_key("hyper").is_err());

@@ -1,6 +1,7 @@
 //! The OS seams. Each client implements these for its platform; `fakes`
 //! implements them for tests on any OS.
 
+use crate::draw::Shape;
 use crate::plan::PlannedEvent;
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
@@ -71,10 +72,25 @@ pub trait Input {
     }
 }
 
+/// The drawing layer: a transparent, click-through window above everything.
+/// Drawings fade by themselves (about 6 s); `clear` removes them at once.
+pub trait Overlay {
+    fn show(&mut self, shape: Shape) -> Result<(), String>;
+    fn clear(&mut self) -> Result<(), String>;
+    /// Look of new drawings: `font` (a font name), `color` (RRGGBB), `size`
+    /// (label height in pixels). Overlays that cannot restyle say so.
+    fn set_style(&mut self, key: &str, value: &str) -> Result<(), String> {
+        let _ = value;
+        Err(format!("this overlay cannot change {key}"))
+    }
+}
+
 /// Every OS seam a client needs, boxed so the session is OS-neutral.
 pub struct Backends {
     pub capture: Box<dyn Capture>,
     pub ax: Box<dyn Accessibility>,
     pub input: Box<dyn Input>,
     pub probe: Box<dyn ProcessProbe>,
+    /// None where the client cannot draw: draw lines are then acknowledged as noops.
+    pub overlay: Option<Box<dyn Overlay>>,
 }

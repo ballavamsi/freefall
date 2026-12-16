@@ -447,12 +447,12 @@ def parse_line(
             tl = t.lower()
             if tl in {"left", "right", "middle"}:
                 button = tl
-            elif re.fullmatch(r"x[1-3]", tl):
+            elif re.fullmatch(r"x\d{1,3}", tl):
                 count = int(tl[1:])
             else:
                 return bad(f"unknown click option {t!r}")
-        if not 1 <= count <= 3:
-            return bad("click count must be 1-3")
+        if not 1 <= count <= 100:
+            return bad("click count must be 1-100")
         return Command("click", {"x": xy[0], "y": xy[1], "button": button, "count": count}, raw, index)
 
     if verb == "drag":

@@ -47,7 +47,7 @@ Reply with command lines ONLY: one command per line, no prose, no numbering, no 
 
 Commands (coordinates are pixels in the attached screenshot, origin top-left):
 move X Y
-click X Y [left|right|middle] [xN]
+click X Y [left|right|middle] [xN]   (xN up to x100 repeats the click at 300 a minute; use one line when asked to click many times)
 double X Y
 drag X1 Y1 X2 Y2
 scroll X Y DX DY          (DY > 0 scrolls down by about DY pixels)

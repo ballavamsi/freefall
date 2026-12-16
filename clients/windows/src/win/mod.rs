@@ -6,6 +6,7 @@ pub mod capture;
 pub mod input;
 pub mod jpeg;
 pub mod monitor;
+pub mod overlay;
 pub mod probe;
 
 use freefall_client_core::backend::Backends;
@@ -44,5 +45,9 @@ pub fn backends(target: Option<TargetBinding>) -> Result<Backends, String> {
         ax: Box::new(ax::WinAx::new()?),
         input: Box::new(input::WinInput::default()),
         probe: Box::new(probe::WinProbe),
+        // No overlay (draw lines become noops) when the window cannot be made.
+        overlay: overlay::WinOverlay::new()
+            .map(|o| Box::new(o) as Box<dyn freefall_client_core::backend::Overlay>)
+            .ok(),
     })
 }

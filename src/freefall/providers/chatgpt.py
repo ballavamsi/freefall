@@ -159,6 +159,30 @@ def ownership_issue() -> str | None:
     return None
 
 
+def windows_trusted_executable(path: str | Path, env: Any) -> str | None:
+    """Windows has no getuid, so there is no discovery there. A path the user
+    named themselves is accepted only when it is an existing `.exe` that
+    resolves to somewhere inside their local app data, Program Files or the
+    Codex installer's own folder, which
+    other standard users cannot write to by default."""
+    p = Path(path)
+    if not p.is_absolute() or p.suffix.lower() != ".exe":
+        return None
+    try:
+        real = p.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if not real.is_file() or real.suffix.lower() != ".exe":
+        return None
+    roots = [env.get(k) for k in ("LOCALAPPDATA", "ProgramFiles", "PROGRAMFILES")]
+    if env.get("USERPROFILE"):  # where the official Codex installer unpacks itself
+        roots.append(os.path.join(env["USERPROFILE"], ".codex", "packages"))
+    for root in roots:
+        if root and os.path.isabs(root) and real.is_relative_to(Path(root).resolve()):
+            return str(p)
+    return None
+
+
 def _safe_owner(path: Path) -> bool:
     """Owned by root or this user, not writable by others (or by a group that is not wheel/admin)."""
     if ownership_issue():
@@ -213,10 +237,12 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
     current-folder entries are skipped). Every candidate must pass
     `trusted_executable`. Callers keep the returned path and use it for every
     Codex command they run."""
-    if ownership_issue():
-        return None
     env = os.environ if env is None else env
     explicit = (getattr(config, "codex_bin", "") or env.get("FREEFALL_CODEX_BIN") or "").strip()
+    if ownership_issue():
+        if explicit and os.name == "nt":
+            return windows_trusted_executable(os.path.expanduser(explicit), env)
+        return None
     if explicit:
         p = os.path.expanduser(explicit)
         return trusted_executable(p) if os.path.isabs(p) else None
@@ -254,6 +280,20 @@ _ENV_KEEP = {
     "all_proxy",
     "__CF_USER_TEXT_ENCODING",
 }
+# What a Windows process needs to start and find the user's Codex sign-in.
+_WINDOWS_ENV_KEEP = {
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERNAME",
+}
 
 
 def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None = None) -> dict[str, str]:
@@ -272,6 +312,10 @@ def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None =
     for f in folders:
         if f not in path and os.path.isdir(f) and _safe_owner(Path(f)):
             path.append(f)
+    if os.name == "nt":
+        out.update({k: v for k, v in env.items() if k.upper() in _WINDOWS_ENV_KEEP})
+        root = next((v for k, v in env.items() if k.upper() == "SYSTEMROOT"), r"C:\Windows")
+        path = [os.path.dirname(codex), os.path.join(root, "System32")]
     out["PATH"] = os.pathsep.join(path)
     return out
 

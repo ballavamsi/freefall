@@ -117,6 +117,19 @@ fn class_name(h: HWND) -> String {
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
+/// Small identity string for capture failures, where transient top-level
+/// windows can otherwise be hard to identify from an HWND alone.
+pub fn window_label(h: HWND) -> String {
+    let class = class_name(h);
+    let mut rect = RECT::default();
+    // SAFETY: read-only query; a stale handle leaves the default rectangle.
+    let _ = unsafe { GetWindowRect(h, &mut rect) };
+    format!(
+        "class {class:?}, bounds [{}, {}, {}, {}]",
+        rect.left, rect.top, rect.right, rect.bottom
+    )
+}
+
 /// A Store app frame's child windows as (class, pid, hwnd); empty for any
 /// other window (only the frame is ever re-attributed, see winlist::owner).
 fn hosted(h: HWND, class: &str) -> Vec<(String, u32, isize)> {

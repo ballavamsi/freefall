@@ -289,7 +289,12 @@ impl WinCapture {
         if !self.streams.contains_key(&hwnd) {
             // SAFETY: a top-level window handle of the bound target, checked by the caller.
             let item: GraphicsCaptureItem =
-                unsafe { Self::interop()?.CreateForWindow(probe::hwnd(hwnd)) }.map_err(err("window item"))?;
+                unsafe { Self::interop()?.CreateForWindow(probe::hwnd(hwnd)) }.map_err(|e| {
+                    format!(
+                        "capture: window item HWND {hwnd:#x} ({}): {e}",
+                        probe::window_label(probe::hwnd(hwnd))
+                    )
+                })?;
             self.streams.insert(hwnd, Stream::open(&self.d3d, item)?);
         }
         let d3d = &self.d3d;
@@ -378,7 +383,23 @@ impl Capture for WinCapture {
         self.streams.retain(|k, _| *k < 0 || live.contains(k));
         let mut images: Vec<(Bgra, [f64; 4], [f64; 4])> = Vec::new();
         for (hwnd, rect, part) in wanted {
-            let img = self.window_image(hwnd)?.clone();
+            let img = match self.window_image(hwnd) {
+                Ok(img) => img.clone(),
+                // EnumWindows can return a popup that closes between planning
+                // and item creation. Discard only that stale handle; live
+                // windows still fail closed with the HWND in the diagnostic.
+                Err(_) if probe::owner_of(probe::hwnd(hwnd)).0 == 0 => {
+                    self.streams.remove(&hwnd);
+                    continue;
+                }
+                // XAML tooltip and flyout hosts can stay alive yet refuse a
+                // capture item. Leaving one out only shares less.
+                Err(e) if e.contains("Microsoft.UI.Content.PopupWindowSiteBridge") => {
+                    self.streams.remove(&hwnd);
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             // Checked again after the read: a Store frame can be handed to
             // another app between the check above and the capture. Its pixels
             // are dropped, never composited.

@@ -27,6 +27,9 @@ pub struct Args {
     pub private: Option<String>,
     pub fake: bool,
     pub seconds: u64,
+    /// `--drive-consent`: the person running this typed it, so drive mode may
+    /// take the real mouse and keyboard. Never implied by anything else.
+    pub drive_consent: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -37,6 +40,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         private: None,
         fake: false,
         seconds: 30,
+        drive_consent: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -48,6 +52,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--private" => a.private = Some(value()?),
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
+            "--drive-consent" => a.drive_consent = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -60,8 +65,20 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     // (Client::poll_user before every command); drive points and keys
     // refused outside the target in Private mode (keys::require_on_target).
     // All are built and tested with fakes; none has run on Windows yet.
+    // Drive moves the real mouse and keyboard, so the person who runs it must
+    // say so (`--drive-consent`) and name the one app it may act on
+    // (`--private NAME`): every point and key is refused outside that app's
+    // windows. Esc twice stops it.
     if a.mode == Mode::Drive {
-        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
+        if !a.drive_consent {
+            return Err("drive mode takes your real mouse and keyboard: add --drive-consent to allow it".into());
+        }
+        if a.private.is_none() {
+            return Err("drive mode needs --private NAME, so it can act only on that app".into());
+        }
+    }
+    if a.drive_consent && a.mode != Mode::Drive {
+        return Err("--drive-consent only applies to --mode drive".into());
     }
     if a.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
         return Err("--text needs a non-empty request".into());
@@ -69,8 +86,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str =
-    "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N]";
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--drive-consent]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -167,6 +183,7 @@ pub fn run_with_output(
     }
     let mut cfg = ClientConfig::new(client_name);
     cfg.mode = a.mode;
+    cfg.drive_consent = a.drive_consent;
     if let Some(name) = &a.private {
         cfg.scope = CaptureScope::Private {
             display: 1,
@@ -313,6 +330,12 @@ mod tests {
         );
         assert!(parse_args(&s(&["--text", "  "])).is_err());
         assert!(parse_args(&s(&["--mode", "drive"])).is_err());
+        // Drive needs the explicit flag and one named app, nothing less.
+        assert!(parse_args(&s(&["--mode", "drive", "--private", "Paint"])).is_err());
+        assert!(parse_args(&s(&["--mode", "drive", "--drive-consent"])).is_err());
+        assert!(parse_args(&s(&["--drive-consent"])).is_err());
+        let d = parse_args(&s(&["--mode", "drive", "--drive-consent", "--private", "mspaint"])).unwrap();
+        assert!((d.mode, d.drive_consent) == (Mode::Drive, true));
         assert!(parse_args(&s(&["--mode"])).is_err());
         assert!(parse_args(&s(&["--bogus"])).is_err());
         assert_eq!(

@@ -41,8 +41,14 @@ pub fn disclosure(a: &Args) -> String {
         Some(name) => format!("only the windows of {name} (Private mode)"),
         None => "your full screen (display 1)".into(),
     };
+    let drive = if a.mode == freefall_client_core::protocol::Mode::Drive {
+        "DRIVE MODE: Freefall will move your real mouse and type on your keyboard, only on the app above. \
+         Do not touch the mouse or keyboard while it works (that takes over and stops it). "
+    } else {
+        ""
+    };
     format!(
-        "Freefall is sharing {what} with the brain at {} until this run ends. \
+        "Freefall is sharing {what} with the brain at {} until this run ends. {drive}\
          Windows draws a yellow border around what is shared. Press Esc twice to stop everything. \
          Esc twice may not reach Freefall while a window running as administrator has focus; \
          click another window first, or close this terminal to stop.",
@@ -52,7 +58,39 @@ pub fn disclosure(a: &Args) -> String {
 
 /// The binary: `--fake` runs the fake backends on any OS; otherwise the real
 /// Windows backends (Windows only).
+/// `--indicator`: keep "Freefall is active" on screen for as long as a brain
+/// is listening on the default port, then exit. Shares nothing and posts
+/// nothing. `--visible` lets screenshots include it (for checking it).
+#[cfg(windows)]
+fn indicator(visible: bool) -> i32 {
+    let listening = || std::net::TcpListener::bind(("127.0.0.1", 8765)).is_err();
+    if !listening() {
+        eprintln!("error: no Freefall brain is listening on 127.0.0.1:8765");
+        return 1;
+    }
+    let _overlay = match win::overlay::WinOverlay::with_capture(visible) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+    let mut misses = 0;
+    while misses < 3 {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        misses = if listening() { 0 } else { misses + 1 };
+    }
+    0
+}
+
 pub fn main() -> i32 {
+    #[cfg(windows)]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().is_some_and(|a| a == "--indicator") {
+            return indicator(args.iter().any(|a| a == "--visible"));
+        }
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let a = match runner::parse_args(&args) {
         Ok(a) => a,

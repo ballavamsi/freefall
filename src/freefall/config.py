@@ -85,6 +85,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "dexter_url",
         "dexter_allow_cleartext",
         "codex_bin",
+        "claude_bin",
         # Where the screen and the voice go: a cloned repo must not pick
         # another company than the one the user chose.
         "provider",
@@ -217,6 +218,11 @@ class Config:
     # installed or downloaded by Freefall, and never set by ./freefall.toml.
     codex_bin: str = ""
     codex_effort: str = "low"  # reasoning effort per planner turn; "" = the model's default
+
+    # Claude plan (provider "claude-code:"): runs the user's own Claude Code CLI
+    # (`claude login`). "" = find `claude` on PATH; else an absolute path. Never
+    # installed by Freefall, and never set by ./freefall.toml.
+    claude_bin: str = ""
 
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for

@@ -730,3 +730,18 @@ def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
         f"\nDONE CHECK: {len(cmds)} dry-run command(s) {[c['line'] for c in cmds]}, "
         f"{len(safety)} safety check(s) allow, final state {final['state']}"
     )
+
+
+def test_windows_accepts_only_a_named_exe_in_a_protected_root(tmp_path):
+    local = tmp_path / "local"
+    inside = make_exe(local / "Codex/bin/codex.exe")
+    outside = make_exe(tmp_path / "downloads/codex.exe")
+    script = make_exe(local / "Codex/bin/codex.cmd")
+    env = {"LOCALAPPDATA": str(local)}
+    ok = chatgpt.windows_trusted_executable
+    assert ok(inside, env) == str(inside)
+    assert ok(outside, env) is None
+    assert ok(script, env) is None
+    assert ok(local / "Codex/bin/missing.exe", env) is None
+    assert ok("codex.exe", env) is None
+    assert ok(inside, {}) is None

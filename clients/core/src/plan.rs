@@ -150,13 +150,29 @@ impl Held {
 }
 
 /// Events for a pixel line. Element lines go through accessibility instead.
+/// Pause between repeated clicks: one every 200 ms including the time to post it.
+const CLICK_GAP_MS: u64 = 184;
+
 pub fn plan(line: &Line, map: &Mapping) -> Result<Vec<PlannedEvent>, String> {
     use PlannedEvent::*;
     let at = |x, y| map.to_global(x, y).map(|(x, y)| MouseMove { x, y });
     let click = |button: Button, n: u32| (0..n).flat_map(move |_| [MouseDown { button }, MouseUp { button }]);
     Ok(match line {
         Line::Move { x, y } => vec![at(*x, *y)?],
-        Line::Click { x, y, button, count } => std::iter::once(at(*x, *y)?).chain(click(*button, *count)).collect(),
+        Line::Click { x, y, button, count } if *count <= 3 => {
+            std::iter::once(at(*x, *y)?).chain(click(*button, *count)).collect()
+        }
+        // Repeated clicks are paced at 300 a minute, so the app registers each one.
+        Line::Click { x, y, button, count } => {
+            let mut events = vec![at(*x, *y)?];
+            for i in 0..*count {
+                if i > 0 {
+                    events.push(Sleep { ms: CLICK_GAP_MS });
+                }
+                events.extend(click(*button, 1));
+            }
+            events
+        }
         Line::Double { x, y } => std::iter::once(at(*x, *y)?).chain(click(Button::Left, 2)).collect(),
         Line::Drag { x1, y1, x2, y2 } => vec![
             at(*x1, *y1)?,
@@ -186,6 +202,7 @@ pub fn plan(line: &Line, map: &Mapping) -> Result<Vec<PlannedEvent>, String> {
         | Line::TypeElement { .. }
         | Line::FocusElement { .. }
         | Line::Open { .. }
+        | Line::Draw(_)
         | Line::NoInput { .. } => vec![],
     })
 }

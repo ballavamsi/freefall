@@ -524,3 +524,41 @@ fn client_state_never_names_another_app() {
     c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(APP)).unwrap();
     assert_eq!(brain.expect("client.state")["frontmost_app"], json!("FixtureApp"));
 }
+
+#[test]
+fn draw_lines_go_to_the_overlay_in_every_mode_and_never_post_input() {
+    use freefall_client_core::draw::Shape;
+    for mode in [Mode::DryRun, Mode::Guide] {
+        let (mut c, mut brain, h) = session(mode, false);
+        assert!(c.capture_once().unwrap());
+        brain.expect("media");
+        brain.expect("media.frame.meta");
+        let m = mode.as_str();
+        let r = command(
+            &mut brain,
+            &mut c,
+            json!([
+                {"cmd_id": "d1", "line": "circle 640 360 100 \"here\"", "frame_seq": 1, "mode": m},
+                {"cmd_id": "d2", "line": "highlight 0 0 200 50", "frame_seq": 1, "mode": m},
+                {"cmd_id": "d3", "line": "arrow 10 10 300 200", "frame_seq": 1, "mode": m},
+                {"cmd_id": "d4", "line": "circle 5000 5000 10", "frame_seq": 1, "mode": m},
+                {"cmd_id": "d5", "line": "circle 10 10 10", "frame_seq": 99, "mode": m},
+                {"cmd_id": "d6", "line": "clear", "mode": m},
+            ]),
+        );
+        for ok in [0, 1, 2, 5] {
+            assert_eq!(r[ok]["observed"]["via"], json!("overlay"), "{m} {ok}");
+        }
+        assert!(
+            r[3]["error"].as_str().unwrap().starts_with("bad_command"),
+            "outside the frame"
+        );
+        assert_eq!(r[4]["error"], json!("no_frame_mapping"));
+        let shown = h.shown.borrow();
+        assert_eq!(shown.len(), 3);
+        assert!(matches!(&shown[0], Shape::Circle { label: Some(l), .. } if l == "here"));
+        assert!(matches!(&shown[1], Shape::Rect { marker: true, .. }));
+        assert_eq!(*h.clears.borrow(), 1);
+        assert!(h.posted.borrow().is_empty(), "drawing never posts input");
+    }
+}

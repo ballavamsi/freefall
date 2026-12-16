@@ -12,7 +12,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::backend::{AxAction, Backends};
-use crate::lines::{self, Line};
+use crate::draw;
+use crate::lines::{self, Draw, Line};
 use crate::media::{self, MediaKind};
 use crate::plan::{self, Mapping};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
@@ -368,6 +369,9 @@ impl<T: Transport> Client<T> {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        if let Line::Draw(d) = &line {
+            return self.draw(c, d);
+        }
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }
@@ -410,6 +414,32 @@ impl<T: Transport> Client<T> {
                 Err(e)
             }
         }
+    }
+
+    /// Ink on the overlay. Never posts input, so it runs in every mode, Guide
+    /// included. Without an overlay the line is a noop.
+    fn draw(&mut self, c: &WireCommand, d: &Draw) -> Result<Value, String> {
+        if self.b.overlay.is_none() {
+            return Ok(json!({ "via": "noop" }));
+        }
+        let shape = if matches!(d, Draw::Clear) {
+            None
+        } else {
+            let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
+            let mapping = self
+                .frames
+                .iter()
+                .find(|(s, _)| *s == seq)
+                .map(|(_, m)| *m)
+                .ok_or("no_frame_mapping")?;
+            draw::to_shape(d, &mapping)?
+        };
+        let overlay = self.b.overlay.as_mut().ok_or("no overlay")?;
+        match shape {
+            Some(s) => overlay.show(s)?,
+            None => overlay.clear()?,
+        }
+        Ok(json!({ "via": "overlay" }))
     }
 
     /// Let go of every key and button the agent holds (drive mode). Returns
