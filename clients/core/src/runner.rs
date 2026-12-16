@@ -212,11 +212,13 @@ pub fn run_with_output(
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
     c.capture_once()?;
+    let start = Instant::now();
     let outcome = match &a.text {
-        None => Ok(()), // a connection check
+        // No task: stay connected for `--seconds` so control tools can use
+        // this app (a connection check when `--seconds` is 0).
+        None => hold(&mut c, Duration::from_secs(a.seconds), || start.elapsed()),
         Some(text) => {
             c.send_text(text)?;
-            let start = Instant::now();
             wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed())
         }
     };
@@ -241,6 +243,27 @@ pub fn run_with_output(
         output(format!("released: {}", released.join(", ")));
     }
     outcome
+}
+
+/// Answer the brain with no task until `budget` is spent, or Esc twice.
+fn hold<T: Transport>(
+    c: &mut Client<T>,
+    budget: Duration,
+    mut elapsed: impl FnMut() -> Duration,
+) -> Result<(), String> {
+    let mut last_frame = Duration::ZERO;
+    while elapsed() < budget {
+        c.poll_user()?;
+        if c.stopped() {
+            break;
+        }
+        c.pump(Duration::from_millis(100))?;
+        if elapsed().saturating_sub(last_frame) >= Duration::from_secs(1) {
+            c.capture_once()?;
+            last_frame = elapsed();
+        }
+    }
+    Ok(())
 }
 
 /// Answer the brain until the task ends. `Ok` when it is done or the user

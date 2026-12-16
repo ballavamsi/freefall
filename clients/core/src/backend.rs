@@ -72,6 +72,14 @@ pub trait Input {
         let _ = name;
         Err("bad_command: this client cannot switch apps".into())
     }
+    /// Show the user what is happening (a brain label or what it said).
+    fn status(&mut self, text: &str) {
+        let _ = text;
+    }
+    /// Put the bound app back in front (after a popup took the focus).
+    fn refocus(&mut self, to: crate::privacy::TargetBinding) {
+        let _ = to;
+    }
     /// Keys and buttons the agent holds down now (`plan::Held::names`). A
     /// backend that posts system input tracks them, leaves them out of its
     /// "user holds a modifier" check, and lets go of them in `release_all`.

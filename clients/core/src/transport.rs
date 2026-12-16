@@ -85,7 +85,16 @@ impl Transport for WsTransport {
                 Ok(Message::Text(t)) => Ok(Some(Incoming::Text(t.as_str().to_string()))),
                 Ok(Message::Binary(b)) => Ok(Some(Incoming::Binary(b.to_vec()))),
                 Ok(Message::Close(_)) => Ok(Some(Incoming::Closed)),
-                Ok(_) => continue, // ping/pong: tungstenite answers on the next write
+                Ok(Message::Ping(_)) => {
+                    // tungstenite queues a Pong when it reads a Ping. A
+                    // held client may have no capturable frame to send, so
+                    // flush the reply here instead of waiting for a later
+                    // application write (the server will close an idle
+                    // connection when its ping timeout expires).
+                    self.ws.flush().map_err(|e| e.to_string())?;
+                    continue;
+                }
+                Ok(_) => continue, // Pong and other control frames need no action.
                 Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                     Ok(None)
                 }

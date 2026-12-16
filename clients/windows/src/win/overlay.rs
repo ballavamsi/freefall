@@ -107,18 +107,32 @@ pub fn agent_point(x: f64, y: f64, click: bool) -> Duration {
     dur
 }
 
-/// "Freefall is active", top centre of the primary screen, while a client runs.
+/// "Freefall is active", top centre of the primary screen. Only the
+/// `--indicator` process shows it, so a run does not draw a second badge.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn show_badge() {
+    ACTIVE.store(true, Ordering::Relaxed);
+}
 static PILL: Mutex<Option<Mask>> = Mutex::new(None);
+static PILL_TEXT: Mutex<String> = Mutex::new(String::new());
 
 fn draw_active(c: &mut Canvas, ox: f32, oy: f32) -> bool {
-    if !ACTIVE.load(Ordering::Relaxed) {
+    if !ACTIVE.load(Ordering::Relaxed) || super::ask::setting("indicator", "true") != "true" {
         return false;
     }
+    let opacity = super::ask::setting("opacity", "95")
+        .parse::<u32>()
+        .unwrap_or(95)
+        .clamp(20, 100);
     let Ok(mut pill) = PILL.lock() else { return false };
-    if pill.is_none() {
-        *pill = make_mask("Freefall is active", "Segoe UI Semibold", 24);
+    let text = super::status::current().unwrap_or_else(|| "Freefall is active".into());
+    let Ok(mut shown) = PILL_TEXT.lock() else { return false };
+    if pill.is_none() || *shown != text {
+        *pill = make_mask(&text, "Segoe UI Semibold", 24);
+        *shown = text;
     }
+    drop(shown);
     let Some(m) = pill.as_ref() else { return false };
     // SAFETY: a plain system metric read; the primary screen starts at (0, 0).
     let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) } as f32;
@@ -175,6 +189,19 @@ fn draw_active(c: &mut Canvas, ox: f32, oy: f32) -> bool {
                 (0.35 * (1.0 - (dist - 36.0) / 10.0).max(0.0).powi(2), 0xFF_A0_5C)
             };
             c.put(cx as i32 + ix, cy as i32 + iy, alpha, color);
+        }
+    }
+    // The indicator is drawn first, so everything in its box is its own.
+    let (x0, x1) = ((cx - 50.0) as i32, (tx + tw + r + 4.0) as i32);
+    for y in ((cy - 50.0) as i32).max(0)..((cy + 50.0) as i32).min(c.h) {
+        for x in x0.max(0)..x1.min(c.w) {
+            // SAFETY: bounds clamped to the canvas. Premultiplied, so every channel scales.
+            let px = unsafe { &mut *c.bits.add((y * c.w + x) as usize) };
+            if *px != 0 {
+                *px = (0..4).fold(0, |out, i| {
+                    out | ((((*px >> (8 * i)) & 0xFF) * opacity / 100) << (8 * i))
+                });
+            }
         }
     }
     true
@@ -385,7 +412,6 @@ impl WinOverlay {
         let hwnd = rx
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| "the overlay window did not start".to_string())??;
-        ACTIVE.store(true, Ordering::Relaxed);
         let overlay = WinOverlay { hwnd };
         overlay.poke();
         Ok(overlay)
@@ -845,6 +871,21 @@ fn frame(hwnd: HWND) {
             return;
         }
         *last = Some(now);
+        // Other topmost windows may have opened since: stay above them.
+        if quiet {
+            // SAFETY: reorders our own window only.
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
     }
     let mut agent = false;
     let mut pill = false;

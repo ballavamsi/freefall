@@ -471,7 +471,7 @@ impl Input for WinInput {
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String> {
         let has = |f: fn(&PlannedEvent) -> bool| events.iter().any(f);
-        super::overlay::agent_doing(if has(|e| matches!(e, PlannedEvent::Unicode { .. })) {
+        let verb = if has(|e| matches!(e, PlannedEvent::Unicode { .. })) {
             "Typing"
         } else if has(|e| matches!(e, PlannedEvent::Scroll { .. })) {
             "Scrolling"
@@ -481,7 +481,9 @@ impl Input for WinInput {
             "Moving"
         } else {
             "Pressing keys"
-        });
+        };
+        super::overlay::agent_doing(verb);
+        super::status::set(verb);
         if mode == Mode::Drive {
             super::overlay::agent_active(false);
         }
@@ -506,6 +508,21 @@ impl Input for WinInput {
             return Err(format!("off_target_window: Windows did not bring {name} to the front"));
         }
         Ok(to)
+    }
+
+    fn status(&mut self, text: &str) {
+        super::status::set(text);
+    }
+
+    fn refocus(&mut self, to: TargetBinding) {
+        // SAFETY: a plain query.
+        if owned_by(unsafe { GetForegroundWindow() }, to) {
+            return;
+        }
+        if let Some((h, _)) = probe::windows().into_iter().find(|(_, w)| w.on_screen && w.owner == to) {
+            super::ask::give_back(probe::hwnd(h));
+            std::thread::sleep(Duration::from_millis(250));
+        }
     }
 
     fn held(&self) -> Vec<String> {

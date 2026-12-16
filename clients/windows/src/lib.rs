@@ -75,6 +75,7 @@ fn indicator(visible: bool) -> i32 {
             return 1;
         }
     };
+    win::overlay::show_badge();
     let mut misses = 0;
     while misses < 3 {
         std::thread::sleep(std::time::Duration::from_secs(2));
@@ -89,6 +90,9 @@ pub fn main() -> i32 {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if args.first().is_some_and(|a| a == "--indicator") {
             return indicator(args.iter().any(|a| a == "--visible"));
+        }
+        if args.first().is_some_and(|a| a == "--settings") {
+            return win::ask::settings_window();
         }
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -128,7 +132,10 @@ fn real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
         user_events: Box::new(move || monitor.drain()),
         asker: (a.mode == freefall_client_core::protocol::Mode::Drive).then_some(win::ask::ask),
     };
-    runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
+    win::status::set("Thinking...");
+    let result = runner::run_with_output(CLIENT_NAME, a, backends, hooks, output);
+    win::status::set(if result.is_ok() { "Done" } else { "Stopped" });
+    result
 }
 
 #[cfg(not(windows))]

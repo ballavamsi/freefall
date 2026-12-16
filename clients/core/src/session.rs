@@ -141,6 +141,10 @@ impl<T: Transport> Client<T> {
             monitor();
         }
         self.asking = None;
+        if approved && let CaptureScope::Private { binding, .. } = &self.cfg.scope {
+            let to = *binding;
+            self.b.input.refocus(to);
+        }
         self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id, approved })
     }
 
@@ -345,7 +349,10 @@ impl<T: Transport> Client<T> {
                 }
                 self.labels.push(l.label.clone());
             }
-            BrainEvent::Say(s) => self.said.push(s.text.clone()),
+            BrainEvent::Say(s) => {
+                self.b.input.status(&s.text);
+                self.said.push(s.text.clone());
+            }
             BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
             BrainEvent::Commands(c) => {
                 self.queue.extend(c.cmds.iter().cloned());
