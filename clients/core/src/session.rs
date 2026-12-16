@@ -217,6 +217,17 @@ impl<T: Transport> Client<T> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
     }
 
+    /// Run commands the client already holds (no brain): queue them, then
+    /// keep pumping until the queue is empty or the run is stopped.
+    pub fn run_direct(&mut self, cmds: Vec<WireCommand>) -> Result<(), String> {
+        self.queue.extend(cmds);
+        self.run_queue()?;
+        while !self.queue.is_empty() && !self.stopped {
+            self.pump(Duration::from_millis(20))?;
+        }
+        Ok(())
+    }
+
     /// Capture and send one frame if the scope allows it, then the target's
     /// element table (Private mode). Returns whether a frame was sent.
     pub fn capture_once(&mut self) -> Result<bool, String> {

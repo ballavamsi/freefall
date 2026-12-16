@@ -10,6 +10,8 @@
 //! captured or touched. Without `--fake` the OS backends are used once they
 //! exist. A headless client denies every confirmation.
 
+use crate::lines::{self, Line};
+use serde_json::json;
 use std::time::{Duration, Instant};
 
 use crate::backend::Backends;
@@ -30,6 +32,13 @@ pub struct Args {
     /// `--drive-consent`: the person running this typed it, so drive mode may
     /// take the real mouse and keyboard. Never implied by anything else.
     pub drive_consent: bool,
+    /// `--script FILE`: run these strokes directly, with no brain choosing them.
+    pub script: Option<String>,
+    /// `--from N`: start the script at its N-th stroke line (1-based, blank
+    /// and comment lines count), to continue after a stop.
+    pub from: usize,
+    /// `--resume`: continue after the last stroke the progress file records as done.
+    pub resume: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -41,6 +50,9 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         fake: false,
         seconds: 30,
         drive_consent: false,
+        script: None,
+        from: 1,
+        resume: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -53,6 +65,9 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
             "--drive-consent" => a.drive_consent = true,
+            "--script" => a.script = Some(value()?),
+            "--resume" => a.resume = true,
+            "--from" => a.from = value()?.parse().map_err(|_| "from must be a line number")?,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -213,11 +228,12 @@ pub fn run_with_output(
     output(format!("session {} with {}", created.session, created.brain));
     c.capture_once()?;
     let start = Instant::now();
-    let outcome = match &a.text {
+    let outcome = match (&a.text, &a.script) {
+        (None, Some(path)) => strokes(&mut c, path, a.from, a.resume),
         // No task: stay connected for `--seconds` so control tools can use
         // this app (a connection check when `--seconds` is 0).
-        None => hold(&mut c, Duration::from_secs(a.seconds), || start.elapsed()),
-        Some(text) => {
+        (None, None) => hold(&mut c, Duration::from_secs(a.seconds), || start.elapsed()),
+        (Some(text), _) => {
             c.send_text(text)?;
             wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed())
         }
@@ -243,6 +259,84 @@ pub fn run_with_output(
         output(format!("released: {}", released.join(", ")));
     }
     outcome
+}
+
+/// Run a script of strokes directly. Only clicks, drags, waits and the keys
+/// Escape, Ctrl+A and Ctrl+X are allowed; anything else is refused before the
+/// first stroke. The brain is not asked anything, so there is no model to
+/// change the plan and nothing to confirm.
+fn strokes<T: Transport>(c: &mut Client<T>, path: &str, from: usize, resume: bool) -> Result<(), String> {
+    const KEYS: [&str; 3] = ["key Escape", "key ctrl+a", "key ctrl+x"];
+    let progress = format!("{path}.progress.jsonl");
+    let from = if resume {
+        from.max(last_done(&progress) + 1)
+    } else {
+        from
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("script {path}: {e}"))?;
+    let mut cmds = Vec::new();
+    let mut texts = std::collections::HashMap::new();
+    for (n, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if n + 1 < from || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let allowed = KEYS.contains(&line)
+            || matches!(
+                lines::parse(line).map_err(|e| format!("script line {}: {e}", n + 1))?,
+                Line::Click { .. } | Line::Drag { .. } | Line::Wait { .. }
+            );
+        if !allowed {
+            return Err(format!(
+                "script line {}: only click, drag, wait and the three keys are allowed",
+                n + 1
+            ));
+        }
+        let cmd_id = format!("script-{n}");
+        texts.insert(cmd_id.clone(), (n + 1, line.to_string()));
+        let cmd = serde_json::from_value(json!({ "cmd_id": cmd_id, "line": line })).map_err(|e| e.to_string())?;
+        cmds.push(cmd);
+    }
+    let first = texts
+        .values()
+        .min_by_key(|(n, _)| *n)
+        .map(|(_, t)| t.clone())
+        .unwrap_or_default();
+    let outcome = c.run_direct(cmds);
+    // Keep the history: the first command, then every stroke's result as it
+    // was reported. Nothing is trimmed, so a long run stays complete.
+    let stamp = |r: std::time::SystemTime| r.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut out = String::new();
+    if !std::path::Path::new(&progress).exists() {
+        out.push_str(
+            &json!({ "script": path, "first_command": first, "started": stamp(std::time::SystemTime::now()) })
+                .to_string(),
+        );
+        out.push('\n');
+    }
+    for r in &c.results {
+        if let Some((line, text)) = texts.get(&r.cmd_id) {
+            out.push_str(&json!({ "line": line, "command": text, "ok": r.ok, "error": r.error, "at": stamp(std::time::SystemTime::now()) }).to_string());
+            out.push('\n');
+        }
+    }
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&progress) {
+        let _ = f.write_all(out.as_bytes());
+    }
+    outcome
+}
+
+/// The highest script line the progress file records as done (0 when none).
+fn last_done(progress: &str) -> usize {
+    std::fs::read_to_string(progress)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v["ok"] == true)
+        .filter_map(|v| v["line"].as_u64())
+        .max()
+        .unwrap_or(0) as usize
 }
 
 /// Answer the brain with no task until `budget` is spent, or Esc twice.
@@ -315,6 +409,22 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn script_flag_takes_a_file_and_no_text() {
+        let a = parse_args(&s(&[
+            "--mode",
+            "drive",
+            "--drive-consent",
+            "--private",
+            "mspaint",
+            "--script",
+            "x.txt",
+        ]))
+        .unwrap();
+        assert_eq!(a.script.as_deref(), Some("x.txt"));
+        assert!(a.text.is_none());
     }
 
     #[test]
