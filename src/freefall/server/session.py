@@ -1005,6 +1005,16 @@ class Session:
                 self.planning = b
                 try:
                     if routine is None:
+                        if self.target_app and "," in self.target_app:
+                            apps = [a.strip() for a in self.target_app.split(",") if a.strip()]
+                            hint = (
+                                f"The user allowed this task to use these apps: {', '.join(apps)}. You see and control "
+                                f'one at a time, starting in {apps[0]}. To switch, write open "name" with one of those '
+                                "names as the last line of your reply, then wait for the next screenshot. Before you "
+                                'switch, save any value you will need with note "...".'
+                            )
+                            b.hints.append(hint)
+                            b.private_hints.append(hint)
                         pressed = await self.press_obvious(b, t.title)
                         if pressed:
                             result = SimpleNamespace(status="done", summary=pressed)

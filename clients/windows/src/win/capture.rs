@@ -389,6 +389,11 @@ impl Capture for WinCapture {
         ])
     }
 
+    fn retarget(&mut self, to: TargetBinding) {
+        self.target = Some(to);
+        self.streams.retain(|k, _| *k < 0);
+    }
+
     fn windows(&self) -> Vec<WindowInfo> {
         probe::windows().into_iter().map(|(_, w)| w).collect()
     }

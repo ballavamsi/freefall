@@ -23,6 +23,10 @@ pub trait Capture {
     /// coordinates (X11) or cannot change (portal snapshots). The session
     /// calls this at the top of every capture cycle.
     fn refresh(&mut self) {}
+    /// Private mode: capture this app instance from now on.
+    fn retarget(&mut self, to: crate::privacy::TargetBinding) {
+        let _ = to;
+    }
     fn displays(&self) -> Vec<DisplayInfo>;
     /// `[x, y, w, h]` of a display in global points.
     fn display_bounds(&self, display: u32) -> Option<[f64; 4]>;
@@ -62,6 +66,12 @@ pub trait Input {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String>;
+    /// Bring a visible window of the app named `name` to the front and return
+    /// its instance. For sessions the user started with several apps.
+    fn focus_app(&mut self, name: &str) -> Result<crate::privacy::TargetBinding, String> {
+        let _ = name;
+        Err("bad_command: this client cannot switch apps".into())
+    }
     /// Keys and buttons the agent holds down now (`plan::Held::names`). A
     /// backend that posts system input tracks them, leaves them out of its
     /// "user holds a modifier" check, and lets go of them in `release_all`.

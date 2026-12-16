@@ -113,7 +113,12 @@ pub fn main() -> i32 {
 #[cfg(windows)]
 fn real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
     win::init()?;
-    let target = a.private.as_deref().map(win::find_target).transpose()?;
+    // `--private a,b`: start in the first app; `open "b"` switches.
+    let target = a
+        .private
+        .as_deref()
+        .map(|names| win::find_target(names.split(',').next().unwrap_or(names).trim()))
+        .transpose()?;
     let backends = win::backends(target, a.mode == freefall_client_core::protocol::Mode::Background)?;
     let monitor = win::monitor::Monitor::start()?;
     let hooks = RunHooks {
@@ -121,6 +126,7 @@ fn real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
         target: target.unwrap_or(FAKE_TARGET),
         // The session owns the monitor; the hooks come off when it ends.
         user_events: Box::new(move || monitor.drain()),
+        asker: (a.mode == freefall_client_core::protocol::Mode::Drive).then_some(win::ask::ask),
     };
     runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
 }
@@ -130,6 +136,7 @@ fn real(_: &Args, _: impl FnMut(String)) -> Result<(), String> {
     let _ = RunHooks {
         target: FAKE_TARGET,
         user_events: Box::new(Vec::new),
+        asker: None,
     };
     Err("the real Windows backends run on Windows only; use --fake here".into())
 }

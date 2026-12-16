@@ -492,6 +492,22 @@ impl Input for WinInput {
         }
     }
 
+    fn focus_app(&mut self, name: &str) -> Result<TargetBinding, String> {
+        let to = super::find_target(name)?;
+        let window = probe::windows()
+            .into_iter()
+            .find(|(_, w)| w.on_screen && w.owner == to)
+            .map(|(h, _)| probe::hwnd(h))
+            .ok_or("off_target_window")?;
+        super::ask::bring_to_front(window);
+        std::thread::sleep(Duration::from_millis(400));
+        // SAFETY: a plain query.
+        if !owned_by(unsafe { GetForegroundWindow() }, to) {
+            return Err(format!("off_target_window: Windows did not bring {name} to the front"));
+        }
+        Ok(to)
+    }
+
     fn held(&self) -> Vec<String> {
         self.held.names()
     }

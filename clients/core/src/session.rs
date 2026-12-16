@@ -47,6 +47,9 @@ impl ClientConfig {
     }
 }
 
+/// Puts a confirmation in front of the user and sends their answer later.
+pub type Asker = fn(String) -> std::sync::mpsc::Receiver<bool>;
+
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
@@ -74,6 +77,9 @@ pub struct Client<T: Transport> {
     /// Results not sent yet.
     finished: Vec<CommandResult>,
     stopped: bool,
+    asker: Option<Asker>,
+    /// The confirmation on screen: its id and where the answer arrives.
+    asking: Option<(String, std::sync::mpsc::Receiver<bool>)>,
     /// The OS user-input monitor (low-level hooks on Windows), polled between
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
@@ -106,12 +112,36 @@ impl<T: Transport> Client<T> {
             wake: None,
             finished: Vec::new(),
             stopped: false,
+            asker: None,
+            asking: None,
             monitor: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
         }
+    }
+
+    /// Ask the user about risky commands instead of denying them.
+    pub fn set_asker(&mut self, asker: Option<Asker>) {
+        self.asker = asker;
+    }
+
+    fn answer_confirmation(&mut self) -> Result<(), String> {
+        use std::sync::mpsc::TryRecvError;
+        let Some((id, rx)) = &self.asking else { return Ok(()) };
+        let approved = match rx.try_recv() {
+            Err(TryRecvError::Empty) => return Ok(()),
+            Ok(yes) => yes && !self.stopped,
+            Err(TryRecvError::Disconnected) => false,
+        };
+        let confirm_id = id.clone();
+        // The click on the popup is the user's answer, not a takeover.
+        if let Some(monitor) = self.monitor.as_mut() {
+            monitor();
+        }
+        self.asking = None;
+        self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id, approved })
     }
 
     pub fn now(&self) -> f64 {
@@ -288,6 +318,7 @@ impl<T: Transport> Client<T> {
     /// that is over. Returns early when a `wait` ends before `timeout`.
     pub fn pump(&mut self, timeout: Duration) -> Result<Option<BrainEvent>, String> {
         let left = |t: Instant| t.saturating_duration_since(Instant::now());
+        self.answer_confirmation()?;
         let timeout = self.wake.map_or(timeout, |t| timeout.min(left(t)));
         let text = match self.t.recv(timeout)? {
             // Only when nothing has arrived: a stop already sent comes first.
@@ -321,6 +352,13 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
+                if let Some(ask) = self.asker
+                    && self.asking.is_none()
+                    && !self.stopped
+                {
+                    self.asking = Some((r.confirm_id.clone(), ask(r.summary.clone())));
+                    return Ok(());
+                }
                 let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
@@ -545,17 +583,44 @@ impl<T: Transport> Client<T> {
     /// `open "name"`: no input events. A session with a target app opens only
     /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
     /// have no launcher yet, so acting says so instead of acknowledging it.
-    fn open(&self, name: &str) -> Result<Value, String> {
+    fn open(&mut self, name: &str) -> Result<Value, String> {
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
-        if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
-            && app(name) != app(target)
-        {
-            return Err("off_target_app".into());
+        if let CaptureScope::Private { name: target, .. } = &self.cfg.scope {
+            let allowed: Vec<String> = target.split(',').map(app).collect();
+            if !allowed.contains(&app(name)) {
+                return Err("off_target_app".into());
+            }
+            if allowed.len() > 1 && self.cfg.mode != Mode::DryRun {
+                return self.switch_to(&app(name));
+            }
         }
         if self.cfg.mode == Mode::DryRun {
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
         }
         Err("bad_command: this client cannot open apps or folders yet".into())
+    }
+
+    /// Move the binding to another of the apps the user listed. Frames and
+    /// element tables of the previous app no longer apply.
+    fn switch_to(&mut self, name: &str) -> Result<Value, String> {
+        self.release_input();
+        let to = self.b.input.focus_app(name)?;
+        self.b.capture.retarget(to);
+        let displays = self.b.capture.displays();
+        let windows = self.b.capture.windows();
+        if let CaptureScope::Private { binding, display, .. } = &mut self.cfg.scope {
+            *binding = to;
+            if displays.len() > 1
+                && let Some(d) = privacy::private_display(to, &displays, &windows)
+            {
+                *display = d;
+            }
+        }
+        self.guard = FrameGuard::new(&self.cfg.scope);
+        self.frames.clear();
+        self.tables.clear();
+        self.last_table = None;
+        Ok(json!({ "via": "switch" }))
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
@@ -638,7 +703,8 @@ impl<T: Transport> Client<T> {
     /// in every mode. Both let go of whatever the agent holds.
     pub fn on_user_event(&mut self, e: UserEvent) -> Result<Decision, String> {
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
-        let busy = interrupts && (!self.queue.is_empty() || !self.b.input.held().is_empty());
+        // While the Allow popup is up, the user's mouse is for answering it. Esc twice still stops.
+        let busy = interrupts && self.asking.is_none() && (!self.queue.is_empty() || !self.b.input.held().is_empty());
         let d = self.arbiter.observe(e, busy);
         let scope = match d {
             Decision::Ignore => return Ok(d),

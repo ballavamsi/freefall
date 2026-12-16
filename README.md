@@ -31,6 +31,8 @@ This is a fork of [walidboulanouar/freefall](https://github.com/walidboulanouar/
 - **Fast repeated clicks**: `click X Y x50`, up to `x100`, at about 300 clicks a minute (measured 301 on one Windows 11 PC).
 - **Moving targets**: `click X Y x30 #e53935` finds that color on screen before each click, with no model call per click (30 of 30 hits on a moving dot in our test).
 - **Obvious clicks skip the model**: "click Apply" presses the one button with that name through UI Automation, in about a second.
+- **Allow popup**: when the safety check wants approval (closing a window, some uses of Enter), Freefall asks you on screen. No is the default.
+- **Tasks across apps**: `--private CalculatorApp,charmap` lets one task use exactly those apps and switch between them with `open "charmap"`. Open them first.
 - **Drive mode from the command line**: `--mode drive --drive-consent --private <process>`. It moves your real mouse; press Esc twice to stop.
 
 ### Quick start on Windows
