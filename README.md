@@ -29,6 +29,8 @@ This is a fork of [walidboulanouar/freefall](https://github.com/walidboulanouar/
 - **Agent cursor**: a coral pointer that glides to its target and says what it is doing.
 - **"Freefall is active" indicator**: `freefall-windows --indicator`, shown while the brain is running.
 - **Fast repeated clicks**: `click X Y x50`, up to `x100`, at about 300 clicks a minute (measured 301 on one Windows 11 PC).
+- **Moving targets**: `click X Y x30 #e53935` finds that color on screen before each click, with no model call per click (30 of 30 hits on a moving dot in our test).
+- **Obvious clicks skip the model**: "click Apply" presses the one button with that name through UI Automation, in about a second.
 - **Drive mode from the command line**: `--mode drive --drive-consent --private <process>`. It moves your real mouse; press Esc twice to stop.
 
 ### Quick start on Windows

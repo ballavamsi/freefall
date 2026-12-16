@@ -34,6 +34,13 @@ pub enum Line {
         x: i64,
         y: i64,
     },
+    /// Click a moving target: the client finds `color` on screen before each click.
+    Track {
+        x: i64,
+        y: i64,
+        count: u32,
+        color: u32,
+    },
     Click {
         x: i64,
         y: i64,
@@ -148,9 +155,11 @@ impl Line {
     /// The frame-pixel point a pointer line acts on (first point for drag).
     pub fn point(&self) -> Option<(i64, i64)> {
         match *self {
-            Line::Move { x, y } | Line::Click { x, y, .. } | Line::Double { x, y } | Line::Scroll { x, y, .. } => {
-                Some((x, y))
-            }
+            Line::Move { x, y }
+            | Line::Track { x, y, .. }
+            | Line::Click { x, y, .. }
+            | Line::Double { x, y }
+            | Line::Scroll { x, y, .. } => Some((x, y)),
             Line::Drag { x1, y1, .. } => Some((x1, y1)),
             _ => None,
         }
@@ -311,7 +320,15 @@ pub fn parse(line: &str) -> Result<Line, String> {
             let (x, y) = (int(toks.next())?, int(toks.next())?);
             let mut button = if right { Button::Right } else { Button::Left };
             let mut count = 1;
+            let mut color = None;
             for t in toks {
+                if let Some(hex) = t.strip_prefix('#') {
+                    match u32::from_str_radix(hex, 16) {
+                        Ok(c) if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => color = Some(c),
+                        _ => return Err(format!("unknown click option {t}")),
+                    }
+                    continue;
+                }
                 match t.to_ascii_lowercase().as_str() {
                     "left" => button = Button::Left,
                     "right" => button = Button::Right,
@@ -322,7 +339,11 @@ pub fn parse(line: &str) -> Result<Line, String> {
                     },
                 }
             }
-            Line::Click { x, y, button, count }
+            match color {
+                Some(color) if button == Button::Left => Line::Track { x, y, count, color },
+                Some(_) => return Err("a color target takes left clicks only".into()),
+                None => Line::Click { x, y, button, count },
+            }
         }
         "double" => Line::Double {
             x: int(toks.next())?,
@@ -598,6 +619,8 @@ mod tests {
             "click 1",
             "click 1 2 sideways",
             "click 1 2 x101",
+            "click 1 2 #12345",
+            "click 1 2 right #e53935",
             "click 1e3 2",
             "click1 2",
             r#"type "cut off"#,

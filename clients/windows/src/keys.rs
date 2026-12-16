@@ -475,6 +475,7 @@ pub fn records_with(
                 }
             }
             PlannedEvent::Sleep { ms } => out.push(Record::Sleep { ms: *ms }),
+            PlannedEvent::Track { .. } => return Err("bad_command: moving targets are handled before keys".into()),
         }
     }
     Ok(out)

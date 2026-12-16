@@ -139,6 +139,7 @@ pub fn messages(events: &[PlannedEvent]) -> Result<Vec<Msg>, String> {
                 }
             }
             PlannedEvent::Sleep { ms } => out.push(Msg::Sleep { ms: *ms }),
+            PlannedEvent::Track { .. } => return Err("bad_command: moving targets need drive mode".into()),
         }
     }
     Ok(out)

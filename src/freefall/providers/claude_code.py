@@ -174,7 +174,7 @@ class ClaudeCodeProvider:
         self.timing = StreamTiming()
         system = "\n\n".join(m.content for m in messages if m.role == "system")
         payload = json.dumps(build_user_message(messages, images)) + "\n"
-        with tempfile.TemporaryDirectory(prefix="freefall-claude-") as cwd:
+        with tempfile.TemporaryDirectory(prefix="freefall-claude-", ignore_cleanup_errors=True) as cwd:
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *build_argv(claude, self.model, system),

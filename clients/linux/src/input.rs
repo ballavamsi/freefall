@@ -73,6 +73,7 @@ pub fn ops(events: &[PlannedEvent]) -> Result<Vec<Op>, String> {
                 }
             }
             PlannedEvent::Sleep { ms } => out.push(Op::Sleep { ms: *ms }),
+            PlannedEvent::Track { .. } => return Err("bad_command: moving targets are Windows only".into()),
         }
     }
     Ok(out)

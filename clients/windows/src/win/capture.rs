@@ -327,6 +327,17 @@ impl WinCapture {
         self.streams.get_mut(&hwnd).unwrap().latest(d3d)
     }
 
+    fn window_image_retry(&mut self, hwnd: isize) -> Result<Bgra, String> {
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(200));
+            if let Ok(img) = self.window_image(hwnd) {
+                return Ok(img.clone());
+            }
+            self.streams.remove(&hwnd);
+        }
+        Err("capture: the window never became capturable".into())
+    }
+
     fn encode(&self, img: Bgra, owner: Option<TargetBinding>) -> Result<Frame, String> {
         let img = frame::downscale(img, frame::MAX_WIDTH);
         Ok(Frame {
@@ -429,6 +440,21 @@ impl Capture for WinCapture {
                 Err(e) if e.contains("Microsoft.UI.Content.PopupWindowSiteBridge") => {
                     self.streams.remove(&hwnd);
                     continue;
+                }
+                // Menu shadows are decoration and refuse a capture item.
+                Err(e) if e.contains("\"SysShadow\"") => {
+                    self.streams.remove(&hwnd);
+                    continue;
+                }
+                // Classic dropdown lists and menus refuse one too, but the model
+                // has to see them: read their own rectangle off the screen.
+                Err(e) if e.contains("Could not capture the given window") => {
+                    self.streams.remove(&hwnd);
+                    match super::track::popup_image(probe::hwnd(hwnd)) {
+                        Some(img) => img,
+                        // A window that just opened refuses for a moment.
+                        None => self.window_image_retry(hwnd).map_err(|_| e)?,
+                    }
                 }
                 Err(e) => return Err(e),
             };

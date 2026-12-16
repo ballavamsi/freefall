@@ -48,7 +48,7 @@ Reply with command lines ONLY: one command per line, no prose, no numbering, no 
 
 Commands (coordinates are pixels in the attached screenshot, origin top-left):
 move X Y
-click X Y [left|right|middle] [xN]   (xN up to x100 repeats the click at 300 a minute; use one line when asked to click many times)
+click X Y [left|right|middle] [xN]   (xN up to x100 repeats the click at 300 a minute; use one line when asked to click many times. For a target that moves, add its color: click X Y x30 #e53935 finds that color on screen and clicks it each time)
 double X Y
 drag X1 Y1 X2 Y2
 scroll X Y DX DY          (DY > 0 scrolls down by about DY pixels)
@@ -68,6 +68,7 @@ How to work:
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 {shortcuts}
+- To replace text that is already in a field, click the field, press home, press shift+end, then type the new text; typing alone appends, and {modifier}+a does nothing in many Windows fields.
 - Click the center of targets. Never guess coordinates outside the screenshot.
 {draw_in_app}
 - Never send, delete, buy, post or submit anything the user did not clearly ask for.

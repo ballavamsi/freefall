@@ -454,8 +454,12 @@ def parse_line(
             return bad(f"point {xy[0]},{xy[1]} outside screenshot")
         button = "right" if verb_raw in {"rightclick", "right_click"} else "left"
         count = 1
+        color = None
         for t in tokens[2:]:
             tl = t.lower()
+            if re.fullmatch(r"#[0-9a-f]{6}", tl):
+                color = tl
+                continue
             if tl in {"left", "right", "middle"}:
                 button = tl
             elif re.fullmatch(r"x[0-9]{1,3}", tl):
@@ -464,7 +468,10 @@ def parse_line(
                 return bad(f"unknown click option {t!r}")
         if not 1 <= count <= 100:
             return bad("click count must be 1-100")
-        return Command("click", {"x": xy[0], "y": xy[1], "button": button, "count": count}, raw, index)
+        args = {"x": xy[0], "y": xy[1], "button": button, "count": count}
+        if color:
+            args["color"] = color
+        return Command("click", args, raw, index)
 
     if verb == "drag":
         v = _nums(tokens, 4)
@@ -585,6 +592,8 @@ def format_command(cmd: Command) -> str:
         return f"{cmd.verb} {a['x']} {a['y']}"
     if cmd.verb == "click":
         tail = f" {a['button']}" + (f" x{a['count']}" if a["count"] > 1 else "")
+        if a.get("color"):
+            tail += f" {a['color']}"
         return f"click {a['x']} {a['y']}{tail}"
     if cmd.verb == "drag":
         return f"drag {a['x1']} {a['y1']} {a['x2']} {a['y2']}"

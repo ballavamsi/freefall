@@ -267,8 +267,99 @@ fn layout_fn(layout: HKL) -> impl Fn(char) -> Option<i16> {
     }
 }
 
+/// True if Esc is down or was pressed since the last call.
+fn esc_pressed() -> bool {
+    // SAFETY: GetAsyncKeyState only reads key state.
+    unsafe { GetAsyncKeyState(0x1B) != 0 }
+}
+
 impl WinInput {
     fn drive(&mut self, events: &[PlannedEvent], target: Option<TargetBinding>) -> Result<&'static str, String> {
+        if let Some((count, color)) = events.iter().find_map(|e| match e {
+            PlannedEvent::Track { count, color } => Some((*count, *color)),
+            _ => None,
+        }) {
+            return self.track(count, color, target.ok_or("no_target_app")?);
+        }
+        if !events.iter().any(|e| matches!(e, PlannedEvent::Sleep { .. })) {
+            return self.drive_once(events, target);
+        }
+        // A long paced run stops between clicks on Esc.
+        esc_pressed();
+        for part in events.split_inclusive(|e| matches!(e, PlannedEvent::Sleep { .. })) {
+            if esc_pressed() {
+                return Err("bad_command: stopped by the user".into());
+            }
+            self.drive_once(part, target)?;
+        }
+        Ok("hid-events")
+    }
+
+    /// Click wherever `color` is in the target's front window, up to `count`
+    /// times or 25 seconds. Esc, or moving the mouse yourself, stops it.
+    fn track(&mut self, count: u32, color: u32, target: TargetBinding) -> Result<&'static str, String> {
+        esc_pressed();
+        let start = std::time::Instant::now();
+        let mut placed: Option<(i32, i32)> = None;
+        let mut clicks = 0;
+        while clicks < count && start.elapsed() < Duration::from_secs(25) {
+            if esc_pressed() {
+                return Err("bad_command: stopped by the user".into());
+            }
+            let mut p = POINT::default();
+            // SAFETY: plain reads into valid out pointers.
+            let front = unsafe {
+                let _ = GetCursorPos(&mut p);
+                GetForegroundWindow()
+            };
+            if placed.is_some_and(|(x, y)| (p.x - x).abs() + (p.y - y).abs() > 24) {
+                return Err("bad_command: stopped, the user moved the mouse".into());
+            }
+            if !owned_by(front, target) {
+                return Err("off_target_window".into());
+            }
+            let Some((x, y)) = super::track::find(front, color, placed.unwrap_or((p.x, p.y))) else {
+                std::thread::sleep(Duration::from_millis(30));
+                continue;
+            };
+            let button = freefall_client_core::lines::Button::Left;
+            let events = [
+                PlannedEvent::MouseMove {
+                    x: x as f64,
+                    y: y as f64,
+                },
+                PlannedEvent::MouseDown { button },
+                PlannedEvent::MouseUp { button },
+            ];
+            super::overlay::agent_active(true);
+            // No glide: the target would be gone by the time the pointer arrived.
+            let (screen, layout) = screen_and_layout();
+            // SAFETY: a plain query; the window is checked against the target.
+            let under = unsafe { WindowFromPoint(POINT { x, y }) };
+            if !owned_by(under, target) {
+                return Err("off_target_window".into());
+            }
+            keys::drive(
+                &events,
+                screen,
+                &layout_fn(layout),
+                &mut self.held,
+                &mut |records: &[Record]| send(records),
+                &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
+            )?;
+            placed = Some((x, y));
+            clicks += 1;
+            std::thread::sleep(Duration::from_millis(140));
+        }
+        if clicks == 0 {
+            return Err(format!(
+                "bad_command: nothing with color #{color:06x} appeared in the window"
+            ));
+        }
+        Ok("hid-events")
+    }
+
+    fn drive_once(&mut self, events: &[PlannedEvent], target: Option<TargetBinding>) -> Result<&'static str, String> {
         // SAFETY: GetAsyncKeyState only reads key state.
         keys::modifier_guard(
             &|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0,

@@ -58,6 +58,11 @@ pub enum PlannedEvent {
     Sleep {
         ms: u64,
     },
+    /// Left-click `count` times wherever `color` (0xRRGGBB) is on screen.
+    Track {
+        count: u32,
+        color: u32,
+    },
 }
 
 impl fmt::Display for PlannedEvent {
@@ -76,6 +81,7 @@ impl fmt::Display for PlannedEvent {
             PlannedEvent::KeyUp { key } => write!(f, "key_up {key}"),
             PlannedEvent::Unicode { text } => write!(f, "unicode {} chars", text.chars().count()),
             PlannedEvent::Sleep { ms } => write!(f, "sleep {ms}"),
+            PlannedEvent::Track { count, color } => write!(f, "track x{count} #{color:06x}"),
         }
     }
 }
@@ -187,6 +193,13 @@ pub fn plan(line: &Line, map: &Mapping) -> Result<Vec<PlannedEvent>, String> {
     let click = |button: Button, n: u32| (0..n).flat_map(move |_| [MouseDown { button }, MouseUp { button }]);
     Ok(match line {
         Line::Move { x, y } => vec![at(*x, *y)?],
+        Line::Track { x, y, count, color } => vec![
+            at(*x, *y)?,
+            Track {
+                count: *count,
+                color: *color,
+            },
+        ],
         Line::Click { x, y, button, count } if *count <= 3 => {
             std::iter::once(at(*x, *y)?).chain(click(*button, *count)).collect()
         }

@@ -8,6 +8,7 @@ import sys
 import time
 import unicodedata
 import uuid
+from types import SimpleNamespace
 from collections import deque
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
@@ -15,6 +16,7 @@ from io import BytesIO
 
 from PIL import Image
 
+from .. import obvious
 from .. import draw, instant
 from ..app_notes import AppNotes
 from ..audio.local_speech import LocalSpeechError, is_local
@@ -1003,7 +1005,11 @@ class Session:
                 self.planning = b
                 try:
                     if routine is None:
-                        result = await b.run(t.title)
+                        pressed = await self.press_obvious(b, t.title)
+                        if pressed:
+                            result = SimpleNamespace(status="done", summary=pressed)
+                        else:
+                            result = await b.run(t.title)
                     else:
                         result = await routines.replay(b, routine)
                         if result is None:
@@ -1063,6 +1069,28 @@ class Session:
         self.current = None
         await self.publish_tasks(t.id, candidate)
         await self.label("Listening")
+
+    async def press_obvious(self, b, text: str) -> str | None:
+        """Press the one button `text` names, without asking the model. Returns
+        the line that ran, or None: the model plans the task as usual."""
+        if obvious.label(text) is None or b.cfg.guide or not self.target_app or self.local:
+            return None
+        for _ in range(12):  # the first element table follows the first frame
+            frame = self.ring.newest()
+            table = self.elements.for_frame(frame.width, frame.height) if frame else None
+            if table is not None:
+                break
+            await asyncio.sleep(0.1)
+        else:
+            return None
+        pairs = ((n, el) for n in range(1, 1000) if (el := table.get(n)) is not None)
+        line = obvious.line(text, pairs)
+        if line is None:
+            return None
+        nb = self.brain(model=NoModel())
+        await nb.raw([line])
+        failed = [m for m in nb.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
+        return None if failed or not nb.timings else line
 
     async def task_crashed(self, t, exc: Exception) -> None:
         """An unexpected exception ended the task: name it instead of a bare "Task failed"."""
