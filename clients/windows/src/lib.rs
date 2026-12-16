@@ -94,6 +94,33 @@ pub fn main() -> i32 {
         if args.first().is_some_and(|a| a == "--settings") {
             return win::ask::settings_window();
         }
+        if args.first().is_some_and(|a| a == "--volume") {
+            let what = args.get(1).map_or("", String::as_str);
+            let times = args.get(2).and_then(|n| n.parse().ok()).unwrap_or(1);
+            return match win::launch::volume(what, times) {
+                Ok(()) => {
+                    println!("volume {what} x{times}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    1
+                }
+            };
+        }
+        if args.first().is_some_and(|a| a == "--run") {
+            let text = args[1..].join(" ");
+            return match win::launch::run(&text) {
+                Ok(()) => {
+                    println!("ran {text}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    1
+                }
+            };
+        }
         if args.first().is_some_and(|a| a == "--open") {
             let name = args[1..].join(" ");
             return match win::launch::open_app(&name) {
