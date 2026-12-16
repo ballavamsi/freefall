@@ -69,6 +69,7 @@ How to work:
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 {shortcuts}
 - To replace text that is already in a field, click the field, press home, press shift+end, then type the new text; typing alone appends, and {modifier}+a does nothing in many Windows fields.
+- To open a dropdown, menu or list on screen, click it. `open` is only for launching an app or a link.
 - Click the center of targets. Never guess coordinates outside the screenshot.
 {draw_in_app}
 - Never send, delete, buy, post or submit anything the user did not clearly ask for.

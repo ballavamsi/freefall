@@ -267,6 +267,55 @@ fn layout_fn(layout: HKL) -> impl Fn(char) -> Option<i16> {
     }
 }
 
+/// Ctrl+A and nothing else.
+fn is_select_all(events: &[PlannedEvent]) -> bool {
+    let downs: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            PlannedEvent::KeyDown { key } => Some(key.to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect();
+    matches!(downs.as_slice(), [m, a] if a == "a" && matches!(m.as_str(), "ctrl" | "control"))
+}
+
+/// Classic Win32 edit controls ignore Ctrl+A, so typing would append to what
+/// is there. Select their text with EM_SETSEL; other controls are left alone.
+fn select_all_in_classic_edit(target: Option<TargetBinding>) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, SMTO_ABORTIFHUNG, SendMessageTimeoutW};
+    const EM_SETSEL: u32 = 0x00B1;
+    // A sent message overtakes queued input: let the click before it land first.
+    std::thread::sleep(Duration::from_millis(150));
+    let h = match target {
+        Some(t) => match focus_window(t) {
+            Ok(h) => h,
+            Err(_) => return,
+        },
+        None => {
+            let mut gui = GUITHREADINFO {
+                cbSize: size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: plain queries into a sized struct.
+            let ok =
+                unsafe { GetGUIThreadInfo(GetWindowThreadProcessId(GetForegroundWindow(), None), &mut gui).is_ok() };
+            if !ok || gui.hwndFocus.is_invalid() {
+                return;
+            }
+            gui.hwndFocus
+        }
+    };
+    let mut name = [0u16; 128];
+    // SAFETY: a valid buffer; the message carries no pointers.
+    unsafe {
+        let n = GetClassNameW(h, &mut name).max(0) as usize;
+        let class = String::from_utf16_lossy(&name[..n]).to_ascii_uppercase();
+        if class == "EDIT" || class.starts_with("WINDOWSFORMS10.EDIT.") {
+            SendMessageTimeoutW(h, EM_SETSEL, WPARAM(0), LPARAM(-1), SMTO_ABORTIFHUNG, 500, None);
+        }
+    }
+}
+
 /// True if Esc is down or was pressed since the last call.
 fn esc_pressed() -> bool {
     // SAFETY: GetAsyncKeyState only reads key state.
@@ -282,7 +331,11 @@ impl WinInput {
             return self.track(count, color, target.ok_or("no_target_app")?);
         }
         if !events.iter().any(|e| matches!(e, PlannedEvent::Sleep { .. })) {
-            return self.drive_once(events, target);
+            let via = self.drive_once(events, target)?;
+            if is_select_all(events) {
+                select_all_in_classic_edit(target);
+            }
+            return Ok(via);
         }
         // A long paced run stops between clicks on Esc.
         esc_pressed();
