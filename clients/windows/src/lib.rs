@@ -94,6 +94,19 @@ pub fn main() -> i32 {
         if args.first().is_some_and(|a| a == "--settings") {
             return win::ask::settings_window();
         }
+        if args.first().is_some_and(|a| a == "--open") {
+            let name = args[1..].join(" ");
+            return match win::launch::open_app(&name) {
+                Ok(()) => {
+                    println!("opened {name}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    1
+                }
+            };
+        }
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let a = match runner::parse_args(&args) {
